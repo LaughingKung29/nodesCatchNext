@@ -242,6 +242,23 @@ internal class ConfigHandler
 		{
 			return -1;
 		}
+		// 定制版：手动粘贴归入当前自建标签页
+		if (string.IsNullOrEmpty(subid) && Global.CurrentTabId != null && Global.CurrentTabId.StartsWith("tab-"))
+			subid = Global.CurrentTabId;
+		// 定制版：订阅更新前快照旧节点整理结果，更新后按实质参数继承，避免出口/改名/锁定全丢
+		Dictionary<string, VmessItem> oldByKey = new Dictionary<string, VmessItem>();
+		if (!string.IsNullOrEmpty(subid) && config.vmess != null)
+		{
+			foreach (VmessItem v in config.vmess)
+			{
+				if (v.subid == subid)
+				{
+					string k = NodeKey(v);
+					if (!oldByKey.ContainsKey(k))
+						oldByKey[k] = v;
+				}
+			}
+		}
 		if (!string.IsNullOrEmpty(subid) && config.subUpdateMode == 0)
 		{
 			config.vmess?.RemoveAll((VmessItem v) => v.subid == subid);
@@ -327,7 +344,39 @@ internal class ConfigHandler
 				num++;
 			}
 		}
+		// 继承整理结果
+		if (oldByKey.Count > 0 && config.vmess != null)
+		{
+			foreach (VmessItem v in config.vmess)
+			{
+				if (v.subid != subid)
+					continue;
+				if (oldByKey.TryGetValue(NodeKey(v), out VmessItem old))
+				{
+					v.remarks = old.remarks;
+					v.originalName = old.originalName;
+					v.nameLocked = old.nameLocked;
+					v.starred = old.starred;
+					v.exitCountry = old.exitCountry;
+					v.exitCountryCode = old.exitCountryCode;
+					v.exitProvider = old.exitProvider;
+					v.exitAsn = old.exitAsn;
+					v.exitIp = old.exitIp;
+					v.exitSource = old.exitSource;
+					v.exitTestTime = old.exitTestTime;
+					v.exitStatus = old.exitStatus;
+					v.kungStatus = old.kungStatus;
+				}
+			}
+		}
 		return num;
+	}
+
+	private static string NodeKey(VmessItem v)
+	{
+		return string.Join("|", v.configType, (v.address ?? "").Trim().ToLowerInvariant(), v.port,
+			v.id ?? "", v.network ?? "", v.streamSecurity ?? "", v.sni ?? "", v.path ?? "",
+			v.requestHost ?? "", v.publicKey ?? "", v.shortId ?? "", v.flow ?? "", v.plugin ?? "", v.security ?? "");
 	}
 
 		public static int AddSSRServer(ref Config config, VmessItem vmessItem, int index)
@@ -907,9 +956,11 @@ internal class ConfigHandler
 			HttpWebRequest httpWebRequest = (HttpWebRequest)WebRequest.Create(uri);
 			httpWebRequest.Method = method;
 			httpWebRequest.ContentType = "application/json";
-			httpWebRequest.Timeout = 300;
-			httpWebRequest.ReadWriteTimeout = 300;
-			httpWebRequest.ContinueTimeout = 300;
+			// Kung 定制版：上游 300ms 对 Mihomo 重载大配置（多节点+每节点 listener）太短，
+			// 真机报“切换测速配置文件失败：操作超时”，改为 60 秒（70+ 节点重载仍超时）。
+			httpWebRequest.Timeout = 120000;
+			httpWebRequest.ReadWriteTimeout = 120000;
+			httpWebRequest.ContinueTimeout = 120000;
 			byte[] bytes = Encoding.UTF8.GetBytes(args);
 			httpWebRequest.ContentLength = bytes.Length;
 			using (Stream stream = httpWebRequest.GetRequestStream())

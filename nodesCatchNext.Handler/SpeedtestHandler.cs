@@ -129,7 +129,7 @@ public class SpeedtestHandler
 		string speedTestUrl = _config.speedTestUrl;
 		int localPort = _config.GetLocalPort("speedtest");
 		string uri = "http://127.0.0.1:" + externalControllerPort + "/proxies/GLOBAL";
-		WebProxy webProxy = new WebProxy("127.0.0.1", 40000);
+		WebProxy webProxy = new WebProxy("127.0.0.1", Global.MihomoMixedPort);
 		foreach (int selected in _selecteds)
 		{
 			int originalIndex = selected;

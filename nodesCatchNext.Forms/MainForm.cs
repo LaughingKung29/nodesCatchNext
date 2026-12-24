@@ -257,6 +257,7 @@ public class MainForm : Form
 	{
 		Instance = this;
 		InitializeComponent();
+		InitializeKungMenu();
 		InitializeKeywordPresetMenu();
 		InitializeSubscriptionTabControl();
 		InitializeColumnHeaderMenu();
@@ -490,6 +491,10 @@ public class MainForm : Form
 		("def", "No", 40),
 		("configType", "类型", 80),
 		("remarks", "别名", 200),
+		("originalName", "原名", 160),
+		("exitCountry", "出口国家", 80),
+		("exitProvider", "出口服务商", 140),
+		("kungStatus", "整理状态", 80),
 		("address", "服务器地址", 120),
 		("port", "端口", 50),
 		("security", "加密方式", 90),
@@ -676,6 +681,10 @@ public class MainForm : Form
 			"平均速度" => EServerColName.testResult,
 			"峰值速度" => EServerColName.MaxSpeed,
 			"最后测速" => EServerColName.lastTestTime,
+			"原名" => EServerColName.originalName,
+			"出口国家" => EServerColName.exitCountry,
+			"出口服务商" => EServerColName.exitProvider,
+			"整理状态" => EServerColName.kungStatus,
 			_ => EServerColName.def
 		};
 	}
@@ -719,6 +728,7 @@ public class MainForm : Form
 		for (int i = 0; i < config.vmess.Count; i++)
 		{
 			VmessItem vmessItem = config.vmess[i];
+			KungOrganize.EnsureOriginalName(vmessItem);
 			if ((currentSubFilter == null || (currentSubFilter == "__unassigned__" && string.IsNullOrEmpty(vmessItem.subid)) || (currentSubFilter != "__unassigned__" && vmessItem.subid == currentSubFilter)) && MatchesKeywordFilter(vmessItem.remarks))
 			{
 				num++;
@@ -752,6 +762,23 @@ public class MainForm : Form
 		}
 		lvServers.EndUpdate();
 		UpdateUnassignedTabVisibility();
+		UpdateTabCounts();
+	}
+
+	private void UpdateTabCounts()
+	{
+		if (tabSubscriptions == null || config.vmess == null)
+			return;
+		foreach (TabPage tp in tabSubscriptions.TabPages)
+		{
+			string tag = tp.Tag as string;
+			if (string.IsNullOrEmpty(tag) || tag == "__new__" || tag == "__unassigned__")
+				continue;
+			string name = config.kungTabs?.FirstOrDefault(t => t.id == tag)?.remarks
+				?? config.subItem?.FirstOrDefault(t => t.id == tag)?.remarks;
+			if (name != null)
+				tp.Text = name + " (" + config.vmess.Count(v => v.subid == tag) + ")";
+		}
 	}
 
 	private string GetColumnValue(VmessItem vmessItem, string columnKey, int rowNum)
@@ -761,6 +788,10 @@ public class MainForm : Form
 			"def" => rowNum.ToString(),
 			"configType" => ((EConfigType)vmessItem.configType).ToString(),
 			"remarks" => vmessItem.remarks,
+			"originalName" => vmessItem.originalName,
+			"exitCountry" => vmessItem.exitCountry,
+			"exitProvider" => vmessItem.exitProvider,
+			"kungStatus" => vmessItem.kungStatus,
 			"address" => vmessItem.address,
 			"port" => vmessItem.port.ToString(),
 			"security" => vmessItem.security,
@@ -864,9 +895,20 @@ public class MainForm : Form
 		}
 		ConfigHandler.LoadConfig(ref config);
 		base.Size = config.uiItem.mainSize;
+		// 定制版：端口被占用自动换空闲端口（Mihomo mixed/控制、subconverter）
+		Global.MihomoMixedPort = Global.FindFreePort(40000);
+		Global.MihomoCtlPort = Global.FindFreePort(Global.MihomoMixedPort + 1);
+		Global.SubconverterPort = Global.FindFreePort(25500);
+		config.localPort = Global.MihomoMixedPort;
+		config.externalControllerPort = Global.MihomoCtlPort;
+		config.externalController = "127.0.0.1:" + Global.MihomoCtlPort;
+		PrepareSubconverterPort();
+		CleanupTempFiles();
+		ClampWindowToScreen();
 		v2rayHandler = new V2rayHandler();
 		v2rayHandler.ProcessEvent += v2rayHandler_ProcessEvent;
-		v2rayHandler.ClashStart("-d ./config -ext-ctl 127.0.0.1:40001");
+		EnsureMihomoInitialConfig();
+		v2rayHandler.ClashStart("-d ./config -ext-ctl 127.0.0.1:" + Global.MihomoCtlPort);
 		subconverHandler = new SubconverHandler();
 		subconverHandler.ProcessEvent += v2rayHandler_ProcessEvent;
 		subconverHandler.SubconverStartNew();
@@ -985,7 +1027,7 @@ public class MainForm : Form
 		tb_fm_max.Text = config.FMmax;
 		tb_fm_second.Text = config.FMSecond;
 		tbThread.Text = config.Thread;
-		tbClashPort.Text = config.ClashPort;
+		tbClashPort.Text = Global.MihomoCtlPort.ToString(); tbClashPort.Visible = false; label5.Visible = false;
 		cbSpeedTest.Checked = config.speedAble;
 		cbRealPing.Checked = config.pingAble;
 		cbAutoSort.Checked = config.autoSortEnabled;
@@ -1110,13 +1152,13 @@ public class MainForm : Form
 	private void menuRealPingServer_Click(object sender, EventArgs e)
 	{
 		btStopTest.Enabled = true;
-		Speedtest("httpsdelay");
+		Task.Run(delegate { Speedtest("httpsdelay"); });
 	}
 
 	private void menuDownLoadServer_Click(object sender, EventArgs e)
 	{
 		btStopTest.Enabled = true;
-		Speedtest("speedtest");
+		Task.Run(delegate { Speedtest("speedtest"); });
 	}
 
 
@@ -1235,6 +1277,11 @@ public class MainForm : Form
 
 	private void SetTestResult(int k, string txt)
 	{
+		if (lvServers.InvokeRequired)
+		{
+			lvServers.Invoke((MethodInvoker)delegate { SetTestResult(k, txt); });
+			return;
+		}
 		if (k < 0 || k >= config.vmess.Count)
 		{
 			return;
@@ -1277,6 +1324,11 @@ public class MainForm : Form
 
 	private void SetHttpsDelay(int k, string txt)
 	{
+		if (lvServers.InvokeRequired)
+		{
+			lvServers.Invoke((MethodInvoker)delegate { SetHttpsDelay(k, txt); });
+			return;
+		}
 		if (k < 0 || k >= config.vmess.Count)
 		{
 			return;
@@ -1301,8 +1353,10 @@ public class MainForm : Form
 		}
 	}
 
-	public void createYamlConfig()
+	public void createYamlConfig(bool withListeners = true)
 	{
+		// 每轮换 listener 端口段，避免与上一轮同端口优雅关闭等待（实测正好卡 60 秒）撞车
+		Global.ListenerBase = 50001 + ((Global.ListenerBase - 50001 + 2000) % 10000);
 		int externalControllerPort = config.externalControllerPort;
 		string text = Guid.NewGuid().ToString("N");
 		string path = Utils.GetPath("subconverter\\temp_" + text + ".txt");
@@ -1315,9 +1369,9 @@ public class MainForm : Form
 			{
 				throw new Exception("无法链接到Mihomo内核，请确认：\n1. mihomo-nodes.exe 文件是否存在于程序目录\n2. 端口 " + externalControllerPort + " 是否被占用\n3. 尝试重新打开测速软件");
 			}
-			if (!ConfigHandler.TcpClientCheck("127.0.0.1", 25500))
+			if (!ConfigHandler.TcpClientCheck("127.0.0.1", Global.SubconverterPort))
 			{
-				throw new Exception("无法链接到subconverter(端口:25500)，请确认：\n1. subconverter\\subconverter.exe 文件是否存在\n2. 端口 25500 是否被占用\n3. 尝试重新打开测速软件");
+				throw new Exception("无法链接到subconverter(端口:" + Global.SubconverterPort + ")，请确认：\n1. subconverter\\subconverter.exe 文件是否存在\n2. 端口 25500 是否被占用\n3. 尝试重新打开测速软件");
 			}
 			StringBuilder stringBuilder = new StringBuilder();
 			List<VmessItem> listAnyTLS = new List<VmessItem>();
@@ -1378,7 +1432,7 @@ public class MainForm : Form
 			{
 				stringBuilder.Insert(0, "ss://YWVzLTI1Ni1nY206ZmFCQW9ENTRrODdVSkc3QDEuMS4xLjE6NjY2#%e5%8d%a0%e4%bd%8d%e8%8a%82%e7%82%b9" + Environment.NewLine);
 				File.WriteAllText(path, Utils.Base64Encode(stringBuilder.ToString()), Encoding.UTF8);
-				HttpWebRequest obj = (HttpWebRequest)WebRequest.Create($"http://127.0.0.1:{25500}/sub?target=clash&url=temp_{text}.txt&insert=false&list=true");
+				HttpWebRequest obj = (HttpWebRequest)WebRequest.Create($"http://127.0.0.1:{Global.SubconverterPort}/sub?target=clash&url=temp_{text}.txt&insert=false&list=true");
 				obj.Method = "GET";
 				obj.Timeout = 10000;
 				obj.ReadWriteTimeout = 10000;
@@ -1388,7 +1442,7 @@ public class MainForm : Form
 			}
 			else
 			{
-				text4 = "mixed-port: 40000\r\nmode: Global\r\nlog-level: info\r\nexternal-controller: 127.0.0.1:" + externalControllerPort + "\r\nproxies:\r\nproxy-groups:\r\n  - name: PROXY\r\n    type: select\r\n    proxies:\r\nrules:\r\n  - MATCH,PROXY\r\n";
+				text4 = "mixed-port: " + Global.MihomoMixedPort + "\r\nipv6: false\r\nmode: Global\r\nlog-level: info\r\nexternal-controller: 127.0.0.1:" + externalControllerPort + "\r\nproxies:\r\nproxy-groups:\r\n  - name: PROXY\r\n    type: select\r\n    proxies:\r\nrules:\r\n  - MATCH,PROXY\r\n";
 			}
 			// 生成 AnyTLS 节点的 YAML 配置
 			if (listAnyTLS.Count > 0)
@@ -1506,6 +1560,40 @@ public class MainForm : Form
 			{
 				throw new Exception("没有可用测速节点");
 			}
+			// Kung 定制版：端口隔离。subconverter 输出常带 port:7890/socks-port:7891，
+			// 重载进测速 Mihomo 会与 FlClash 抢 7890 导致 FlClash 断网，统一改到测速专用端口。
+			text4 = Regex.Replace(text4, @"(?m)^(mixed-port|port|socks-port|redir-port|tproxy-port):.*$", "");
+			text4 = Regex.Replace(text4, @"(?m)^external-controller:.*$", "");
+			text4 = Regex.Replace(text4, @"(?m)^allow-lan:.*$", "");
+			text4 = Regex.Replace(text4, @"(?m)^ipv6:.*$", "");
+			// 测速配置精简：去掉模板规则/规则集（重载时下载规则集/GeoIP 会长时间卡住，70+ 节点实测超时），全局模式直走节点
+			text4 = StripYamlSections(text4, new[] { "rules", "rule-providers", "proxy-providers", "proxy-groups", "dns", "tun", "sniffer", "profile" });
+			text4 = Regex.Replace(text4, @"(?m)^mode:.*$", "");
+			text4 = "mixed-port: " + Global.MihomoMixedPort + "\r\nipv6: false\r\nmode: global\r\nexternal-controller: 127.0.0.1:" + externalControllerPort + "\r\nallow-lan: false\r\n" + text4;
+			// Kung 定制版：为每个节点加独立入站 listener（端口=代理名），
+			// 出口探测和并行测速可按端口隔离，互不串结果。
+			if (withListeners && !text4.Contains("\nlisteners:"))
+			{
+				StringBuilder sbListeners = new StringBuilder();
+				sbListeners.AppendLine("listeners:");
+				foreach (int idx in lvSelecteds)
+				{
+					if (idx < 0 || idx >= config.vmess.Count) continue;
+					VmessItem it = config.vmess[idx];
+					bool brokenReality = it.configType == 5 && it.streamSecurity == "reality"
+						&& !string.IsNullOrEmpty(it.publicKey) && string.IsNullOrEmpty(it.shortId);
+					if (brokenReality) continue;
+					int listenPort = config.GetLocalPort() + idx;
+					if (listenPort > 65535) continue;
+					sbListeners.AppendLine("  - name: in-" + listenPort);
+					sbListeners.AppendLine("    type: mixed");
+					sbListeners.AppendLine("    port: " + listenPort);
+					sbListeners.AppendLine("    listen: 127.0.0.1");
+					sbListeners.AppendLine("    proxy: \"" + listenPort + "\"");
+				}
+				if (!text4.EndsWith("\n")) text4 += "\r\n";
+				text4 += sbListeners.ToString();
+			}
 			File.WriteAllText(path2, text4, Encoding.UTF8);
 			string nativeNodeInfo = "";
 			if (listAnyTLS.Count > 0) nativeNodeInfo += $"{listAnyTLS.Count} 个 AnyTLS";
@@ -1526,7 +1614,7 @@ public class MainForm : Form
 			{
 				path = Path.GetFullPath(path2).Replace("\\", "/")
 			}, Formatting.None);
-			text3 = "http://127.0.0.1:" + externalControllerPort + "/configs";
+			text3 = "http://127.0.0.1:" + externalControllerPort + "/configs?force=true";
 			text2 = ConfigHandler.sendReq(args, text3, "PUT");
 			if (text2 != "204")
 			{
@@ -1538,15 +1626,8 @@ public class MainForm : Form
 				throw new Exception("Mihomo内核加载配置后异常退出，可能存在不支持的节点格式");
 			}
 			ShowMsg("切换测速配置文件成功！");
-			text2 = ConfigHandler.sendReq(JsonConvert.SerializeObject(new
-			{
-				port = 40000
-			}, Formatting.None), text3, "PATCH");
-			if (text2 != "204")
-			{
-				throw new Exception("切换http代理端口失败！" + text2);
-			}
-			ShowMsg("切换http代理端口成功！");
+			// 定制版：配置里 mixed-port 已是 40000，不再 PATCH port=40000，
+			// 否则 http 端口与 mixed 端口冲突，Mihomo 会超时（真机已复现）。
 			text2 = ConfigHandler.sendReq(JsonConvert.SerializeObject(new
 			{
 				mode = "Global"
@@ -2087,15 +2168,7 @@ public class MainForm : Form
 
 	private void menuRemoveDuplicateServer_Click(object sender, EventArgs e)
 	{
-		Utils.DedupServerList(config.vmess, out var result, keepOlder: true);
-		int count = config.vmess.Count;
-		int count2 = result.Count;
-		if (result != null)
-		{
-			config.vmess = result;
-		}
-		RefreshServers();
-		UI.Show($"执行完成。已删除{count - count2}个重复节点", this);
+		KungDedupWithPreview();
 	}
 
 	private void menuExport2ShareUrl_Click(object sender, EventArgs e)
@@ -2138,6 +2211,981 @@ public class MainForm : Form
 		}
 	}
 
+	// ================= Kung 定制版整理流程 =================
+
+	private Dictionary<string, string> kungNameBackup;
+	private string kungSnapshotJson;
+	private DateTime kungSnapshotTime;
+	private Button btnKungExit;
+	private bool kungRunning;
+
+	/// <summary>
+	/// 定制版：Mihomo 无初始配置时默认监听 mixed-port 7890，会与 FlClash 抢端口导致断网。
+	/// 启动前确保 config/config.yaml 存在且 mixed-port 为测速专用 40000。
+	/// </summary>
+	private void EnsureMihomoInitialConfig()
+	{
+		try
+		{
+			string dir = Utils.GetPath("config");
+			Directory.CreateDirectory(dir);
+			string path = Path.Combine(dir, "config.yaml");
+			string content = File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : "";
+			content = Regex.Replace(content, @"(?m)^(mixed-port|port|socks-port|redir-port|tproxy-port):.*$", "");
+			content = Regex.Replace(content, @"(?m)^allow-lan:.*$", "");
+			content = Regex.Replace(content, @"(?m)^ipv6:.*$", "");
+			if (!content.Contains("proxies:"))
+			{
+				content = "mode: Global\r\nlog-level: info\r\nproxies: []\r\nproxy-groups:\r\n  - name: PROXY\r\n    type: select\r\n    proxies: [DIRECT]\r\nrules:\r\n  - MATCH,PROXY\r\n" + content;
+			}
+			content = "mixed-port: " + Global.MihomoMixedPort + "\r\nipv6: false\r\nallow-lan: false\r\n" + content;
+			File.WriteAllText(path, content, Encoding.UTF8);
+		}
+		catch
+		{
+		}
+	}
+
+
+	/// <summary>
+	/// 导出 YAML 重排：proxies 段和每个策略组的成员都按节点列表顺序，
+	/// 组引用（如自动选择/全球直连）排在节点后面。解决手动插入节点与 subconverter 节点分段的问题。
+	/// </summary>
+	private string ReorderExportYaml(string yaml)
+	{
+		try
+		{
+			// 导出名可能与列表名差前缀（如 HK香港专线01 -> 香港专线01），归一后匹配
+			Func<string, string> normalize = name =>
+			{
+				string t = Regex.Replace(name ?? "", @"^[^\u4e00-\u9fffA-Za-z0-9]+", "");
+				t = Regex.Replace(t, @"^(HK|JP|SG|US|TW|KR|DE|GB|CN)(?=[\u4e00-\u9fff])", "", RegexOptions.IgnoreCase);
+				return t.Trim();
+			};
+			Dictionary<string, int> order = new Dictionary<string, int>();
+			for (int i = 0; i < config.vmess.Count; i++)
+			{
+				foreach (string key in new[] { config.vmess[i].remarks ?? "", normalize(config.vmess[i].remarks), normalize(config.vmess[i].originalName) })
+				{
+					if (!string.IsNullOrEmpty(key) && !order.ContainsKey(key))
+						order[key] = i;
+				}
+			}
+			Func<string, int> rank = name =>
+				order.TryGetValue(name, out int v) ? v :
+				order.TryGetValue(normalize(name), out int v2) ? v2 : int.MaxValue;
+			Func<string, string> extractName = line =>
+			{
+				Match m = Regex.Match(line, @"name:\s*""?([^"",}]+)""?");
+				return m.Success ? m.Groups[1].Value.Trim() : "";
+			};
+
+			string[] lines = yaml.Replace("\r\n", "\n").Split('\n');
+			List<string> output = new List<string>();
+			int idx = 0;
+			while (idx < lines.Length)
+			{
+				string line = lines[idx];
+				if (line.StartsWith("proxies:"))
+				{
+					output.Add(line);
+					idx++;
+					List<List<string>> blocks = new List<List<string>>();
+					List<string> current = null;
+					while (idx < lines.Length && !Regex.IsMatch(lines[idx], @"^[A-Za-z][\w-]*:"))
+					{
+						if (Regex.IsMatch(lines[idx], @"^  - "))
+						{
+							current = new List<string>();
+							blocks.Add(current);
+						}
+						if (current != null)
+							current.Add(lines[idx]);
+						else
+							output.Add(lines[idx]);
+						idx++;
+					}
+					foreach (List<string> block in blocks.OrderBy(b => rank(extractName(b[0]))))
+						output.AddRange(block);
+					continue;
+				}
+				if (Regex.IsMatch(line, @"^    proxies:\s*$"))
+				{
+					output.Add(line);
+					idx++;
+					List<string> items = new List<string>();
+					while (idx < lines.Length && Regex.IsMatch(lines[idx], @"^      - "))
+					{
+						items.Add(lines[idx]);
+						idx++;
+					}
+					Func<string, string> itemName = item =>
+					{
+						string t = item.Trim();
+						if (t.StartsWith("- "))
+							t = t.Substring(2).Trim();
+						return t.Trim('"');
+					};
+					foreach (string item in items.OrderBy(it => rank(itemName(it))))
+						output.Add(item);
+					continue;
+				}
+				output.Add(line);
+				idx++;
+			}
+			return string.Join("\r\n", output);
+		}
+		catch
+		{
+			return yaml;
+		}
+	}
+
+
+	/// <summary>subconverter 端口被占用时改 pref 配置到空闲端口。</summary>
+	private void PrepareSubconverterPort()
+	{
+		try
+		{
+			if (Global.SubconverterPort == 25500)
+				return;
+			foreach (string name in new[] { "subconverter\\pref.toml", "subconverter\\pref.yml", "subconverter\\pref.yaml" })
+			{
+				string path = Utils.GetPath(name);
+				if (!File.Exists(path))
+					continue;
+				string content = File.ReadAllText(path, Encoding.UTF8);
+				content = Regex.Replace(content, @"(?m)^(\s*port\s*[:=]\s*)\d+", "${1}" + Global.SubconverterPort);
+				File.WriteAllText(path, content, Encoding.UTF8);
+			}
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>启动清理残留临时文件（含节点凭据）。</summary>
+	private void CleanupTempFiles()
+	{
+		try
+		{
+			string dir = Utils.GetPath("subconverter");
+			if (Directory.Exists(dir))
+			{
+				foreach (string f in Directory.GetFiles(dir, "temp_*.txt"))
+				{
+					try { File.Delete(f); } catch { }
+				}
+			}
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>窗口位置/尺寸钳制到当前屏幕工作区，避免 DPI/多屏下偏移出界。</summary>
+	private void ClampWindowToScreen()
+	{
+		try
+		{
+			System.Drawing.Rectangle area = Screen.PrimaryScreen.WorkingArea;
+			if (Width > area.Width) Width = area.Width;
+			if (Height > area.Height) Height = area.Height;
+			if (Left < area.Left) Left = area.Left;
+			if (Top < area.Top) Top = area.Top;
+			if (Right > area.Right) Left = area.Right - Width;
+			if (Bottom > area.Bottom) Top = area.Bottom - Height;
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>按顶层段名删除 YAML 段（段头到下一个顶层键）。</summary>
+	private static string StripYamlSections(string yaml, string[] sections)
+	{
+		string[] lines = yaml.Replace("\r\n", "\n").Split('\n');
+		StringBuilder sb = new StringBuilder();
+		bool skipping = false;
+		foreach (string line in lines)
+		{
+			bool topLevel = line.Length > 0 && !char.IsWhiteSpace(line[0]) && line.Contains(":");
+			if (topLevel)
+			{
+				string key = line.Substring(0, line.IndexOf(':')).Trim();
+				skipping = sections.Contains(key);
+			}
+			if (!skipping)
+				sb.AppendLine(line);
+		}
+		return sb.ToString();
+	}
+
+
+
+	private void KungMoveToTab(string tabId, string tabName)
+	{
+		List<int> targets = new List<int>();
+		foreach (ListViewItem item in lvServers.SelectedItems)
+		{
+			if (item.Tag is int idx && idx >= 0 && idx < config.vmess.Count)
+				targets.Add(idx);
+		}
+		if (targets.Count == 0)
+		{
+			UI.Show("请先选择要移动的节点", this);
+			return;
+		}
+		foreach (int idx in targets)
+			config.vmess[idx].subid = tabId;
+		KungSave();
+		InitSubscriptionTabs();
+		RefreshServers();
+		AppendText(notify: false, $"已将 {targets.Count} 个节点移动到标签「{tabName}」");
+	}
+
+	private void InitTabContextMenu()
+	{
+		if (tabSubscriptions == null || tabSubscriptions.ContextMenuStrip != null)
+			return;
+		ContextMenuStrip menu = new ContextMenuStrip();
+		ToolStripMenuItem rename = new ToolStripMenuItem("重命名标签");
+		ToolStripMenuItem delete = new ToolStripMenuItem("删除标签（节点回到无分组）");
+		rename.Click += (s, e) =>
+		{
+			string tag = tabSubscriptions.SelectedTab?.Tag as string;
+			SubItem tab = config.kungTabs?.FirstOrDefault(t => t.id == tag);
+			if (tab == null) { UI.Show("只有自建标签可以重命名", this); return; }
+			string name = KungInputBox("重命名标签", "标签名称：", tab.remarks);
+			if (!string.IsNullOrWhiteSpace(name))
+			{
+				tab.remarks = name.Trim();
+				KungSave();
+				InitSubscriptionTabs();
+			}
+		};
+		delete.Click += (s, e) =>
+		{
+			string tag = tabSubscriptions.SelectedTab?.Tag as string;
+			SubItem tab = config.kungTabs?.FirstOrDefault(t => t.id == tag);
+			if (tab == null) { UI.Show("只有自建标签可以删除", this); return; }
+			if (MessageBox.Show($"删除标签「{tab.remarks}」？组内节点回到无分组，不删节点。", "删除标签",
+				MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+				return;
+			foreach (VmessItem n in config.vmess.Where(n => n.subid == tag))
+				n.subid = "";
+			config.kungTabs.Remove(tab);
+			KungSave();
+			InitSubscriptionTabs(restoreSelection: false);
+			RefreshServers();
+		};
+		menu.Items.AddRange(new ToolStripItem[] { rename, delete });
+		tabSubscriptions.ContextMenuStrip = menu;
+		tabSubscriptions.MouseDown += (s, e) =>
+		{
+			if (e.Button == MouseButtons.Right)
+			{
+				for (int i = 0; i < tabSubscriptions.TabPages.Count; i++)
+				{
+					if (tabSubscriptions.GetTabRect(i).Contains(e.Location))
+					{
+						tabSubscriptions.SelectedIndex = i;
+						break;
+					}
+				}
+			}
+		};
+	}
+
+	private void InitializeKungMenu()
+	{
+		// 节点列表右键菜单是 cmsLv（cmsMain 是别处菜单，真机反馈加错了看不到）
+		if (cmsLv == null)
+			return;
+		ToolStripMenuItem kung = new ToolStripMenuItem("自定义整理");
+		ToolStripMenuItem oneClick = new ToolStripMenuItem("一键整理：去重→测出口→重命名→排序 (Ctrl+K)");
+		oneClick.Click += (s, e) => KungOneClick();
+		ToolStripMenuItem dedup = new ToolStripMenuItem("去重预览（实质参数）");
+		dedup.Click += (s, e) => KungDedupWithPreview();
+		ToolStripMenuItem probe = new ToolStripMenuItem("只测真实出口");
+		probe.Click += async (s, e) => await KungProbeExitAsync(KungTargets());
+		ToolStripMenuItem rename = new ToolStripMenuItem("重命名预览（国家-服务商）");
+		rename.Click += (s, e) => KungRenamePreview();
+		ToolStripMenuItem perf = new ToolStripMenuItem("延迟/下载复测并分类");
+		perf.Click += async (s, e) => await KungPerformanceAsync(KungTargets());
+		ToolStripMenuItem sort = new ToolStripMenuItem("按自定义规则排序");
+		sort.Click += (s, e) => KungSort();
+		ToolStripMenuItem report = new ToolStripMenuItem("导出整理报告 (CSV)");
+		report.Click += (s, e) => KungExportReport();
+		ToolStripMenuItem undo = new ToolStripMenuItem("撤销上次重命名");
+		undo.Click += (s, e) => KungUndoRename();
+		ToolStripMenuItem undoAll = new ToolStripMenuItem("撤销上次出口整理（恢复去重/改名/排序前）");
+		undoAll.Click += (s, e) => KungUndoOrganize();
+		kung.DropDownItems.AddRange(new ToolStripItem[]
+		{
+			oneClick, new ToolStripSeparator(), dedup, probe, rename, perf, sort,
+			new ToolStripSeparator(), report, undo, undoAll
+		});
+		cmsLv.Items.Add(new ToolStripSeparator());
+		cmsLv.Items.Add(kung);
+		ToolStripMenuItem moveTo = new ToolStripMenuItem("移动到标签");
+		moveTo.DropDownOpening += (s2, e2) =>
+		{
+			moveTo.DropDownItems.Clear();
+			if (config.kungTabs != null)
+			{
+				foreach (SubItem tab in config.kungTabs)
+				{
+					string id = tab.id;
+					ToolStripMenuItem item = new ToolStripMenuItem(tab.remarks);
+					item.Click += (s3, e3) => KungMoveToTab(id, tab.remarks);
+					moveTo.DropDownItems.Add(item);
+				}
+			}
+			ToolStripMenuItem unassigned = new ToolStripMenuItem("无分组");
+			unassigned.Click += (s3, e3) => KungMoveToTab("", "无分组");
+			moveTo.DropDownItems.Add(unassigned);
+			moveTo.DropDownItems.Add(new ToolStripSeparator());
+			ToolStripMenuItem create = new ToolStripMenuItem("新建标签并移动…");
+			create.Click += (s3, e3) =>
+			{
+				string name = KungInputBox("新建标签", "标签名称（如 A组）：", "");
+				if (string.IsNullOrWhiteSpace(name)) return;
+				if (config.kungTabs == null) config.kungTabs = new List<SubItem>();
+				string id = "tab-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+				config.kungTabs.Add(new SubItem { id = id, remarks = name.Trim(), url = "", enabled = true });
+				KungMoveToTab(id, name.Trim());
+			};
+			moveTo.DropDownItems.Add(create);
+		};
+		cmsLv.Items.Add(moveTo);
+		InitTabContextMenu();
+
+		// 底部按钮：与「一键自动测速」同排右侧，点按即一键整理（不含测速）
+		if (btnStartTest != null && btnStartTest.Parent != null)
+		{
+			Button btnKung = new Button();
+			btnKungExit = btnKung;
+			btnKung.Text = "出口整理";
+			// 「出口整理」放第二排「清空结果」左侧，避免遮挡关键词筛选框和被右边缘切掉
+			btnKung.Size = new System.Drawing.Size(105, btnClearResult.Height);
+			btnKung.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+			btnKung.Location = new System.Drawing.Point(btnClearResult.Left - 115, btnClearResult.Top);
+			btnKung.Font = btnStartTest.Font;
+			btnKung.UseVisualStyleBackColor = true;
+			btnKung.Click += (s2, e2) =>
+			{
+				if (kungRunning)
+				{
+					try { cts?.Cancel(); } catch { }
+					AppendText(notify: false, "正在停止出口整理…（已完成结果保留）");
+				}
+				else
+				{
+					KungOneClick();
+				}
+			};
+			btnStartTest.Parent.Controls.Add(btnKung);
+			btnKung.BringToFront();
+		}
+	}
+
+	/// <summary>有选中用选中，没有选中用全部。</summary>
+	private List<int> KungTargets()
+	{
+		List<int> targets = new List<int>();
+		foreach (ListViewItem item in lvServers.SelectedItems)
+		{
+			if (item.Tag is int idx && idx >= 0 && idx < config.vmess.Count)
+				targets.Add(idx);
+		}
+		if (targets.Count == 0)
+		{
+			// 无选中时只处理当前标签页可见节点（所有节点标签下即全部）
+			foreach (ListViewItem item in lvServers.Items)
+			{
+				if (item.Tag is int idx && idx >= 0 && idx < config.vmess.Count)
+					targets.Add(idx);
+			}
+		}
+		return targets;
+	}
+
+	private void KungSave()
+	{
+		try { ConfigHandler.SaveConfig(ref config, reload: false); }
+		catch (Exception ex) { AppendText(notify: false, "保存配置失败：" + ex.Message); }
+	}
+
+	private bool ShowKungPreview(string title, string text)
+	{
+		using (Form form = new Form())
+		{
+			form.Text = title;
+			form.Width = 760;
+			form.Height = 520;
+			form.StartPosition = FormStartPosition.CenterParent;
+			TextBox box = new TextBox
+			{
+				Dock = DockStyle.Fill,
+				Multiline = true,
+				ReadOnly = true,
+				ScrollBars = ScrollBars.Both,
+				Text = text,
+				Font = new Font("Consolas", 9f)
+			};
+			Button ok = new Button { Text = "确认执行", Width = 110, Height = 32 };
+			Button cancel = new Button { Text = "取消", Width = 80, Height = 32 };
+			ok.Click += (s, e) => { form.DialogResult = DialogResult.OK; form.Close(); };
+			cancel.Click += (s, e) => { form.DialogResult = DialogResult.Cancel; form.Close(); };
+			FlowLayoutPanel panel = new FlowLayoutPanel
+			{
+				Dock = DockStyle.Bottom,
+				Height = 44,
+				FlowDirection = FlowDirection.RightToLeft,
+				Padding = new Padding(6)
+			};
+			panel.Controls.Add(ok);
+			panel.Controls.Add(cancel);
+			form.Controls.Add(box);
+			form.Controls.Add(panel);
+			return form.ShowDialog(this) == DialogResult.OK;
+		}
+	}
+
+	private bool KungDedupWithPreview()
+	{
+		foreach (VmessItem n in config.vmess)
+			KungOrganize.EnsureOriginalName(n);
+		// 只在当前标签页范围内去重，不跨组误删
+		HashSet<int> scope = new HashSet<int>(KungTargets());
+		List<List<int>> groups = KungOrganize.DuplicateGroups(config.vmess)
+			.Select(g => g.Where(i => scope.Contains(i)).ToList())
+			.Where(g => g.Count > 1).ToList();
+		if (groups.Count == 0)
+		{
+			UI.Show("没有实质重复的节点", this);
+			return true;
+		}
+		StringBuilder sb = new StringBuilder();
+		int removeCount = groups.Sum(g => g.Count - 1);
+		sb.AppendLine($"发现 {groups.Count} 组重复，共可删除 {removeCount} 个（每组保留第一个，⚡/锁定并入保留项）：");
+		sb.AppendLine();
+		foreach (List<int> g in groups)
+		{
+			sb.AppendLine("保留: " + config.vmess[g[0]].remarks);
+			for (int i = 1; i < g.Count; i++)
+				sb.AppendLine("  删除: " + config.vmess[g[i]].remarks);
+		}
+		if (!ShowKungPreview("去重预览", sb.ToString()))
+			return false;
+		HashSet<int> removeIdx = new HashSet<int>(groups.SelectMany(g => g.Skip(1)));
+		foreach (List<int> g in groups)
+		{
+			if (g.Skip(1).Any(i => config.vmess[i].starred)) config.vmess[g[0]].starred = true;
+			if (g.Skip(1).Any(i => config.vmess[i].nameLocked)) config.vmess[g[0]].nameLocked = true;
+		}
+		int removed = removeIdx.Count;
+		config.vmess = config.vmess.Where((n, i) => !removeIdx.Contains(i)).ToList();
+		RefreshServers();
+		KungSave();
+		AppendText(notify: false, $"去重完成，删除 {removed} 个重复节点，剩余 {config.vmess.Count} 个");
+		return true;
+	}
+
+	private async Task<bool> KungProbeExitAsync(List<int> targets)
+	{
+		if (targets.Count == 0)
+		{
+			UI.Show("没有可测节点", this);
+			return false;
+		}
+		if (!DetectTunModeAndWarn())
+		{
+			AppendText(notify: false, "已取消出口探测（检测到TUN模式）");
+			return false;
+		}
+		// 分批探测：每批 25 个，避免一次生成 70+ listener 时 Mihomo 重载卡 60 秒
+		bool anyOk = false;
+		for (int start = 0; start < targets.Count; start += 25)
+		{
+			List<int> chunk = targets.Skip(start).Take(25).ToList();
+			if (targets.Count > 25)
+				AppendText(notify: false, $"出口探测分批 {start / 25 + 1}/{(targets.Count + 24) / 25}，本批 {chunk.Count} 个");
+			if (await KungProbeExitChunkAsync(chunk))
+				anyOk = true;
+			if (cts != null && cts.IsCancellationRequested)
+				break;
+		}
+		return anyOk;
+	}
+
+	private async Task<bool> KungProbeExitChunkAsync(List<int> targets)
+	{
+		lvSelecteds = new List<int>(targets);
+		try
+		{
+			createYamlConfig();
+		}
+		catch (Exception ex)
+		{
+			MessageBox.Show("生成Mihomo测速配置失败：" + ex.Message, "自定义整理",
+				MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+			return false;
+		}
+		cts = new CancellationTokenSource();
+		CancellationToken token = cts.Token;
+		int concurrency = Math.Max(1, Math.Min(50, config.kungExitConcurrency <= 0 ? 10 : config.kungExitConcurrency));
+		int timeout = config.kungExitTimeoutSeconds <= 0 ? 8 : config.kungExitTimeoutSeconds;
+		int cacheDays = config.kungExitCacheDays < 0 ? 7 : config.kungExitCacheDays;
+		int done = 0, ok = 0, cached = 0;
+		using (SemaphoreSlim sem = new SemaphoreSlim(concurrency))
+		{
+			List<Task> tasks = new List<Task>();
+			foreach (int idx in targets)
+			{
+				int i = idx;
+				tasks.Add(Task.Run(async () =>
+				{
+					await sem.WaitAsync(token).ConfigureAwait(false);
+					try
+					{
+						if (token.IsCancellationRequested)
+							return;
+						VmessItem node = config.vmess[i];
+						KungOrganize.EnsureOriginalName(node);
+						if (KungOrganize.ExitCacheFresh(node, cacheDays))
+						{
+							Interlocked.Increment(ref cached);
+							Interlocked.Increment(ref ok);
+						}
+						else
+						{
+							int port = config.GetLocalPort() + i;
+							KungOrganize.ExitResult r = KungOrganize.ProbeExit(port, timeout);
+							if (!r.Ok && !token.IsCancellationRequested)
+								r = KungOrganize.ProbeExit(port, timeout); // 失败重试一次
+							KungOrganize.ApplyExitResult(node, r);
+							if (r.Ok)
+								Interlocked.Increment(ref ok);
+						}
+						int d = Interlocked.Increment(ref done);
+						if (d % 10 == 0 || d == targets.Count)
+							AppendText(notify: false, $"出口探测进度 {d}/{targets.Count}，成功 {ok}");
+					}
+					finally
+					{
+						sem.Release();
+					}
+				}, token));
+			}
+			try
+			{
+				await Task.WhenAll(tasks);
+			}
+			catch (OperationCanceledException)
+			{
+				AppendText(notify: false, "出口探测已取消，已完成结果保留，可再次运行续测");
+			}
+		}
+		KungRefreshStatus();
+		RefreshServers();
+		KungSave();
+		if (token.IsCancellationRequested)
+		{
+			AppendText(notify: false, $"出口整理已停止：已完成 {done}/{targets.Count}，成功 {ok}，结果已保留，再次运行可续测");
+			return false;
+		}
+		AppendText(notify: false, $"出口探测完成：成功 {ok}/{targets.Count}（缓存 {cached}），失败 {targets.Count - ok}");
+		return ok > 0;
+	}
+
+	private bool KungRenamePreview()
+	{
+		List<int> targets = KungTargets();
+		// 拟名按全表生成，保证同名编号不与表外节点冲突
+		int built = KungOrganize.BuildProposedNames(config.vmess, config.kungProviderAliases);
+		List<VmessItem> previewNodes = targets.Select(i => config.vmess[i]).ToList();
+		if (built == 0)
+		{
+			UI.Show("没有可重命名的节点：需先测到实测出口，且名称未锁定", this);
+			return false;
+		}
+		kungNameBackup = new Dictionary<string, string>();
+		foreach (VmessItem n in config.vmess)
+			kungNameBackup[KungOrganize.Fingerprint(n)] = n.remarks;
+		try
+		{
+			string cfgPath = Utils.GetPath("nodeConfig.json");
+			if (File.Exists(cfgPath))
+			{
+				string backup = Utils.GetPath("nodeConfig.backup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json");
+				File.Copy(cfgPath, backup, overwrite: false);
+				AppendText(notify: false, "改名前已备份配置到 " + Path.GetFileName(backup));
+			}
+		}
+		catch { }
+		using (KungRenamePreviewForm form = new KungRenamePreviewForm(previewNodes))
+		{
+			if (form.ShowDialog(this) != DialogResult.OK)
+			{
+				AppendText(notify: false, "已取消重命名，未改动任何节点名");
+				return false;
+			}
+			int changed = form.ApplyToNodes();
+			RefreshServers();
+			KungSave();
+			AppendText(notify: false, $"重命名完成，改名 {changed} 个；可用「撤销上次重命名」恢复");
+			return changed > 0;
+		}
+	}
+
+	private void KungUndoOrganize()
+	{
+		if (string.IsNullOrEmpty(kungSnapshotJson))
+		{
+			try
+			{
+				string path = Utils.GetPath("nodeConfig.organize-snapshot.json");
+				if (File.Exists(path))
+				{
+					Newtonsoft.Json.Linq.JObject obj = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(path, Encoding.UTF8));
+					kungSnapshotTime = obj["time"].ToObject<DateTime>();
+					kungSnapshotJson = obj["nodes"].ToString();
+				}
+			}
+			catch { }
+		}
+		if (string.IsNullOrEmpty(kungSnapshotJson))
+		{
+			UI.Show("没有可撤销的出口整理记录（还没跑过出口整理）", this);
+			return;
+		}
+		if (MessageBox.Show($"恢复到 {kungSnapshotTime:HH:mm:ss} 出口整理前的节点列表？\n去重删除、改名、排序都会还原，整理后的出口结果也会回到整理前状态。",
+			"撤销出口整理", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+			return;
+		try
+		{
+			config.vmess = JsonConvert.DeserializeObject<List<VmessItem>>(kungSnapshotJson);
+			kungSnapshotJson = null;
+			try { File.Delete(Utils.GetPath("nodeConfig.organize-snapshot.json")); } catch { }
+			RefreshServers();
+			ConfigHandler.ToJsonFile(config);
+			AppendText(notify: false, $"已撤销上次出口整理，恢复 {config.vmess.Count} 个节点");
+		}
+		catch (Exception ex)
+		{
+			MessageBox.Show("撤销失败：" + ex.Message, "撤销出口整理", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+		}
+	}
+
+	private void KungUndoRename()
+	{
+		if (kungNameBackup == null || kungNameBackup.Count == 0)
+		{
+			UI.Show("没有可撤销的重命名记录", this);
+			return;
+		}
+		int restored = 0;
+		foreach (VmessItem n in config.vmess)
+		{
+			string fp = KungOrganize.Fingerprint(n);
+			if (kungNameBackup.TryGetValue(fp, out string oldName) && n.remarks != oldName)
+			{
+				n.remarks = oldName;
+				restored++;
+			}
+		}
+		kungNameBackup = null;
+		RefreshServers();
+		KungSave();
+		AppendText(notify: false, $"已撤销重命名，恢复 {restored} 个节点名");
+	}
+
+	private async Task KungPerformanceAsync(List<int> targets)
+	{
+		if (targets.Count == 0)
+			return;
+		if (!DetectTunModeAndWarn())
+		{
+			AppendText(notify: false, "已取消复测（检测到TUN模式）");
+			return;
+		}
+		// 分批复测，避免大批 listener 重载卡 60 秒
+		for (int start = 0; start < targets.Count; start += 25)
+		{
+			List<int> chunk = targets.Skip(start).Take(25).ToList();
+			if (targets.Count > 25)
+				AppendText(notify: false, $"延迟/下载复测分批 {start / 25 + 1}/{(targets.Count + 24) / 25}，本批 {chunk.Count} 个");
+			await KungPerformanceChunkAsync(chunk);
+			if (cts != null && cts.IsCancellationRequested)
+				break;
+		}
+	}
+
+	private async Task KungPerformanceChunkAsync(List<int> targets)
+	{
+		lvSelecteds = new List<int>(targets);
+		try
+		{
+			createYamlConfig();
+		}
+		catch (Exception ex)
+		{
+			MessageBox.Show("生成Mihomo测速配置失败：" + ex.Message, "自定义整理",
+				MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+			return;
+		}
+		cts = new CancellationTokenSource();
+		CancellationToken token = cts.Token;
+		int timeoutMs = 8000;
+		int.TryParse(config.Timeout, out int timeoutSec);
+		if (timeoutSec > 0)
+			timeoutMs = timeoutSec * 1000;
+		string pingUrl = string.IsNullOrEmpty(config.speedPingTestUrl)
+			? "https://www.gstatic.com/generate_204" : config.speedPingTestUrl;
+		string downloadUrl = config.speedTestUrl;
+
+		// 延迟：Mihomo delay API，每节点最多 3 次取中位数
+		int samples = 3;
+		if (int.TryParse(config.PingNum, out int pingNum) && pingNum > 0)
+			samples = Math.Min(3, pingNum);
+		using (SemaphoreSlim sem = new SemaphoreSlim(20))
+		{
+			List<Task> tasks = new List<Task>();
+			foreach (int idx in targets)
+			{
+				int i = idx;
+				tasks.Add(Task.Run(async () =>
+				{
+					await sem.WaitAsync(token).ConfigureAwait(false);
+					try
+					{
+						List<double> delays = new List<double>();
+						string proxyName = (config.GetLocalPort() + i).ToString();
+						for (int s = 0; s < samples && !token.IsCancellationRequested; s++)
+						{
+							try
+							{
+								string url = $"http://{config.externalController}/proxies/{proxyName}/delay?timeout={timeoutMs}&url={Uri.EscapeDataString(pingUrl)}";
+								HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+								req.Timeout = timeoutMs + 2000;
+								req.Proxy = null;
+								using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+								using (StreamReader reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+								{
+									string body = reader.ReadToEnd();
+									Match m = Regex.Match(body, "\"delay\"\\s*:\\s*([0-9]+)");
+									if (m.Success)
+										delays.Add(double.Parse(m.Groups[1].Value));
+								}
+							}
+							catch
+							{
+								// 单次失败不判死，靠分类区分
+							}
+						}
+						if (delays.Count > 0)
+						{
+							delays.Sort();
+							double median = delays[delays.Count / 2];
+							config.vmess[i].httpsDelay = median.ToString("0") + "ms";
+						}
+						else
+						{
+							config.vmess[i].httpsDelay = "超时";
+						}
+					}
+					finally
+					{
+						sem.Release();
+					}
+				}, token));
+			}
+			try { await Task.WhenAll(tasks); }
+			catch (OperationCanceledException) { }
+		}
+		AppendText(notify: false, "延迟复测完成");
+
+		// 下载：经每节点入站端口，单节点上限 10 秒 / 20MB
+		if (!string.IsNullOrEmpty(downloadUrl))
+		{
+			using (SemaphoreSlim sem = new SemaphoreSlim(4))
+			{
+				List<Task> tasks = new List<Task>();
+				foreach (int idx in targets)
+				{
+					int i = idx;
+					tasks.Add(Task.Run(async () =>
+					{
+						await sem.WaitAsync(token).ConfigureAwait(false);
+						try
+						{
+							int port = config.GetLocalPort() + i;
+							HttpWebRequest req = (HttpWebRequest)WebRequest.Create(downloadUrl);
+							req.Timeout = 12000;
+							req.ReadWriteTimeout = 12000;
+							req.Proxy = new WebProxy("127.0.0.1", port);
+							long total = 0;
+							long peakBytesPerSec = 0;
+							System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+							long windowStart = 0;
+							long windowBytes = 0;
+							using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+							using (Stream stream = resp.GetResponseStream())
+							{
+								byte[] buffer = new byte[65536];
+								int read;
+								while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+								{
+									total += read;
+									windowBytes += read;
+									long elapsed = sw.ElapsedMilliseconds;
+									if (elapsed - windowStart >= 1000)
+									{
+										long bps = windowBytes * 1000 / Math.Max(1, elapsed - windowStart);
+										if (bps > peakBytesPerSec) peakBytesPerSec = bps;
+										windowStart = elapsed;
+										windowBytes = 0;
+									}
+									if (elapsed > 10000 || total > 20L * 1024 * 1024 || token.IsCancellationRequested)
+										break;
+								}
+							}
+							sw.Stop();
+							double seconds = Math.Max(0.1, sw.Elapsed.TotalSeconds);
+							double avgMbps = total / 1048576.0 / seconds;
+							double peakMbps = Math.Max(avgMbps, peakBytesPerSec / 1048576.0);
+							config.vmess[i].testResult = avgMbps.ToString("0.00") + "MB/s";
+							config.vmess[i].MaxSpeed = peakMbps.ToString("0.00") + "MB/s";
+						}
+						catch (Exception ex)
+						{
+							config.vmess[i].testResult = "失败";
+							config.vmess[i].failReason = ex.Message;
+						}
+						finally
+						{
+							sem.Release();
+						}
+					}, token));
+				}
+				try { await Task.WhenAll(tasks); }
+				catch (OperationCanceledException) { }
+			}
+			AppendText(notify: false, "下载复测完成");
+		}
+		KungRefreshStatus();
+		KungSave();
+		RefreshServers();
+	}
+
+	private void KungRefreshStatus()
+	{
+		double low = 0;
+		double.TryParse(config.LowSpeed, out low);
+		foreach (VmessItem n in config.vmess)
+			n.kungStatus = KungOrganize.Classify(n, low);
+	}
+
+	private void KungSort()
+	{
+		List<int> targets = KungTargets();
+		if (targets.Count < config.vmess.Count)
+		{
+			List<VmessItem> sorted = KungOrganize.SortKung(targets.Select(i => config.vmess[i]).ToList());
+			for (int k = 0; k < targets.Count; k++)
+				config.vmess[targets[k]] = sorted[k];
+		}
+		else
+		{
+			config.vmess = KungOrganize.SortKung(config.vmess);
+		}
+		RefreshServers();
+		KungSave();
+		AppendText(notify: false, "已按固定区域顺序（香港→台湾→日本→新加坡→韩国→美国→其他）和区域内字母顺序排序");
+	}
+
+	private void KungExportReport()
+	{
+		string path = Utils.ShowSaveFileDialog("CSV文件（*.csv）|*.csv");
+		if (Utils.IsNullOrEmpty(path))
+			return;
+		double low = 0;
+		double.TryParse(config.LowSpeed, out low);
+		KungRefreshStatus();
+		File.WriteAllText(path, KungOrganize.BuildReportCsv(config.vmess, low), new UTF8Encoding(true));
+		AppendText(notify: false, "整理报告已导出（不含凭据和订阅链接）");
+	}
+
+	private async void KungOneClick()
+	{
+		if (kungRunning)
+			return;
+		kungRunning = true;
+		if (btnKungExit != null) btnKungExit.Text = "停止出口整理";
+		try
+		{
+			if (config.vmess.Count == 0)
+			{
+				UI.Show("节点列表为空，先导入节点", this);
+				return;
+			}
+			if (lvServers.SelectedItems.Count == 0 && KungTargets().Count > 60)
+			{
+				if (MessageBox.Show($"当前未选中节点，将整理当前标签页 {KungTargets().Count} 个，出口探测会跑较久。确定继续？\n（建议先选中少量节点首测）",
+					"自定义整理", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+					return;
+			}
+			// 出口整理撤销：整理前整表快照
+			kungSnapshotJson = JsonConvert.SerializeObject(config.vmess);
+			kungSnapshotTime = DateTime.Now;
+			try
+			{
+				File.WriteAllText(Utils.GetPath("nodeConfig.organize-snapshot.json"),
+					JsonConvert.SerializeObject(new { time = kungSnapshotTime, nodes = config.vmess }), Encoding.UTF8);
+			}
+			catch { }
+			AppendText(notify: false, "自定义一键整理开始：去重预览 → 测出口 → 重命名预览 → 排序（不测延迟/下载）；可用右键「撤销上次出口整理」恢复");
+			if (!KungDedupWithPreview())
+			{
+				AppendText(notify: false, "一键整理已取消（去重未确认）");
+				return;
+			}
+			List<int> targets = KungTargets();
+			bool probed = await KungProbeExitAsync(targets);
+			if (!probed)
+			{
+				AppendText(notify: false, "出口探测无成功结果，一键整理停止；检查Mihomo核心与节点后重试");
+				return;
+			}
+			if (!KungRenamePreview())
+			{
+				AppendText(notify: false, "重命名未应用，一键整理停止（出口结果已保留）");
+				return;
+			}
+			// Kung 要求：一键整理不绑测速，延迟/下载复测由用户在右键单项里自由决定
+			KungSort();
+			KungRefreshStatus();
+			RefreshServers();
+			int normal = config.vmess.Count(n => n.kungStatus == "正常");
+			int warn = config.vmess.Count(n => n.kungStatus == "延迟异常" || n.kungStatus == "出口异常" || n.kungStatus == "低速");
+			int dead = config.vmess.Count(n => n.kungStatus == "全失败");
+			AppendText(notify: false, "一键整理完成（未测延迟/下载）。需要测速时右键 → 自定义整理 → 延迟/下载复测并分类，或用原有测速功能。");
+			UI.Show("一键整理完成（去重、出口、重命名、排序）\n未测延迟/下载，需要时右键 → 自定义整理 → 延迟/下载复测并分类。", this);
+		}
+		catch (Exception ex)
+		{
+			MessageBox.Show("一键整理出错：" + ex.Message, "自定义整理",
+				MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+		}
+		finally
+		{
+			kungRunning = false;
+			if (btnKungExit != null) btnKungExit.Text = "出口整理";
+		}
+	}
+
 	private void lvServers_KeyDown(object sender, KeyEventArgs e)
 	{
 		if (e.Control)
@@ -2161,6 +3209,9 @@ public class MainForm : Form
 				break;
 			case Keys.E:
 				menuAutoTestSelected_Click(null, null);
+				break;
+			case Keys.K:
+				KungOneClick();
 				break;
 			}
 		}
@@ -2358,17 +3409,10 @@ public class MainForm : Form
 				return;
 			}
 			AppendText(notify: false, "一键自动测速已开启");
-			if (config.autoDedupEnabled)
+			if (config.autoDedupEnabled && KungOrganize.DuplicateGroups(config.vmess).Count > 0)
 			{
-				Utils.DedupServerList(config.vmess, out var result, keepOlder: true);
-				int count = config.vmess.Count;
-				int count2 = result.Count;
-				AppendText(notify: false, $"删除重复节点：{count - count2}个");
-				if (result != null)
-				{
-					config.vmess = result;
-				}
-				RefreshServers();
+				// Kung 定制版：去重必须先预览，不在测速前静默删除
+				AppendText(notify: false, "检测到重复节点，未自动删除；请用右键「自定义整理 → 去重预览」确认后删除");
 			}
 			btnStartTest.Text = "取消";
 			Task.Run(delegate
@@ -2411,7 +3455,7 @@ public class MainForm : Form
 			{
 				try
 				{
-					createYamlConfig();
+					createYamlConfig(withListeners: false);
 				}
 				catch (Exception ex)
 				{
@@ -2665,7 +3709,7 @@ public class MainForm : Form
 				{
 					try
 					{
-						createYamlConfig();
+						createYamlConfig(withListeners: false);
 					}
 					catch (Exception ex)
 					{
@@ -3527,12 +4571,27 @@ public class MainForm : Form
 			{
 				if (item.enabled)
 				{
-					TabPage tabPage3 = new TabPage(item.remarks);
+					int cnt = config.vmess?.Count(v => v.subid == item.id) ?? 0;
+					TabPage tabPage3 = new TabPage(item.remarks + " (" + cnt + ")");
 					tabPage3.Tag = item.id;
 					tabSubscriptions.TabPages.Add(tabPage3);
 				}
 			}
 		}
+		// 定制版：自建标签页
+		if (config.kungTabs != null)
+		{
+			foreach (SubItem item in config.kungTabs)
+			{
+				int cnt = config.vmess?.Count(v => v.subid == item.id) ?? 0;
+				TabPage tp = new TabPage(item.remarks + " (" + cnt + ")");
+				tp.Tag = item.id;
+				tabSubscriptions.TabPages.Add(tp);
+			}
+		}
+		TabPage newTab = new TabPage("＋ 新建标签");
+		newTab.Tag = "__new__";
+		tabSubscriptions.TabPages.Add(newTab);
 		if (tabSubscriptions.TabPages.Count <= 0)
 		{
 			return;
@@ -3568,8 +4627,57 @@ public class MainForm : Form
 	{
 		if (tabSubscriptions.SelectedTab != null)
 		{
-			currentSubFilter = tabSubscriptions.SelectedTab.Tag as string;
+			string tag = tabSubscriptions.SelectedTab.Tag as string;
+			if (tag == "__new__")
+			{
+				string name = KungInputBox("新建标签", "标签名称（如 A组）：", "");
+				if (!string.IsNullOrWhiteSpace(name))
+				{
+					if (config.kungTabs == null) config.kungTabs = new List<SubItem>();
+					string id = "tab-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+					config.kungTabs.Add(new SubItem { id = id, remarks = name.Trim(), url = "", enabled = true });
+					KungSave();
+					InitSubscriptionTabs(restoreSelection: false);
+					foreach (TabPage tp in tabSubscriptions.TabPages)
+					{
+						if (tp.Tag as string == id)
+						{
+							tabSubscriptions.SelectedTab = tp;
+							break;
+						}
+					}
+					AppendText(notify: false, "已新建标签「" + name.Trim() + "」，在此标签页粘贴导入的节点自动归入该组");
+				}
+				else
+				{
+					tabSubscriptions.SelectedIndex = 0;
+				}
+				return;
+			}
+			currentSubFilter = tag;
+			Global.CurrentTabId = tag;
 			RefreshServersView();
+		}
+	}
+
+	private string KungInputBox(string title, string prompt, string defaultValue)
+	{
+		using (Form form = new Form())
+		{
+			form.Text = title;
+			form.FormBorderStyle = FormBorderStyle.FixedDialog;
+			form.StartPosition = FormStartPosition.CenterParent;
+			form.ClientSize = new System.Drawing.Size(360, 130);
+			form.MaximizeBox = false;
+			form.MinimizeBox = false;
+			Label label = new Label { Text = prompt, Left = 15, Top = 15, Width = 330 };
+			TextBox textBox = new TextBox { Text = defaultValue, Left = 15, Top = 45, Width = 330 };
+			Button ok = new Button { Text = "确定", Left = 185, Top = 85, Width = 75, DialogResult = DialogResult.OK };
+			Button cancel = new Button { Text = "取消", Left = 270, Top = 85, Width = 75, DialogResult = DialogResult.Cancel };
+			form.Controls.AddRange(new Control[] { label, textBox, ok, cancel });
+			form.AcceptButton = ok;
+			form.CancelButton = cancel;
+			return form.ShowDialog(this) == DialogResult.OK ? textBox.Text : null;
 		}
 	}
 
@@ -3704,9 +4812,9 @@ public class MainForm : Form
 	private void menuExport2Clash_Click(object sender, EventArgs e)
 	{
 		GetLvSelectedIndex();
-		if (!ConfigHandler.TcpClientCheck("127.0.0.1", 25500))
+		if (!ConfigHandler.TcpClientCheck("127.0.0.1", Global.SubconverterPort))
 		{
-			MessageBox.Show($"无法连接到Subconverter(端口:{25500})，请确认是否启动！建议重新打开测速软件");
+			MessageBox.Show($"无法连接到Subconverter(端口:{Global.SubconverterPort})，请确认是否启动！建议重新打开测速软件");
 			return;
 		}
 		StringBuilder stringBuilder = new StringBuilder();
@@ -3760,7 +4868,7 @@ public class MainForm : Form
 			{
 				stringBuilder.Insert(0, "ss://YWVzLTI1Ni1nY206ZmFCQW9ENTRrODdVSkc3QDEuMS4xLjE6NjY2#%e5%8d%a0%e4%bd%8d%e8%8a%82%e7%82%b9" + Environment.NewLine);
 				File.WriteAllText(path, Utils.Base64Encode(stringBuilder.ToString()), Encoding.UTF8);
-				HttpWebRequest obj = (HttpWebRequest)WebRequest.Create($"http://127.0.0.1:{25500}/sub?target=clash&url=temp_{text}.txt&insert=false");
+				HttpWebRequest obj = (HttpWebRequest)WebRequest.Create($"http://127.0.0.1:{Global.SubconverterPort}/sub?target=clash&url=temp_{text}.txt&insert=false");
 				obj.Method = "GET";
 				obj.Timeout = 10000;
 				obj.ReadWriteTimeout = 10000;
@@ -3785,6 +4893,13 @@ public class MainForm : Form
 				yamlContent = InsertAnyTLSToYaml(yamlContent, listAnyTLS);
 			}
 			
+			// 定制版：导出文件头安全化，allow-lan 关闭、ipv6 关闭
+			yamlContent = Regex.Replace(yamlContent, @"(?m)^allow-lan:.*$", "allow-lan: false");
+			yamlContent = Regex.Replace(yamlContent, @"(?m)^ipv6:.*$", "ipv6: false");
+			if (!yamlContent.Contains("ipv6:"))
+				yamlContent = "ipv6: false\r\n" + yamlContent;
+			// 定制版：导出顺序按节点列表统一排（手动插入的 Reality/AnyTLS 与 subconverter 节点不再分段）
+			yamlContent = ReorderExportYaml(yamlContent);
 			File.WriteAllText(path2, yamlContent, Encoding.UTF8);
 			AppendText(notify: false, "保存文件成功");
 		}
@@ -3815,9 +4930,9 @@ public class MainForm : Form
 			MessageBox.Show("Mihomo外部控制端口没有开启，请确认端口是否正确！建议重新打开测速软件");
 			return;
 		}
-		if (!ConfigHandler.TcpClientCheck("127.0.0.1", 25500))
+		if (!ConfigHandler.TcpClientCheck("127.0.0.1", Global.SubconverterPort))
 		{
-			MessageBox.Show($"无法连接到Subconverter(端口:{25500})，请确认是否启动！建议重新打开测速软件");
+			MessageBox.Show($"无法连接到Subconverter(端口:{Global.SubconverterPort})，请确认是否启动！建议重新打开测速软件");
 			return;
 		}
 		StringBuilder stringBuilder = new StringBuilder();
@@ -3867,7 +4982,7 @@ public class MainForm : Form
 			{
 				stringBuilder.Insert(0, "ss://YWVzLTI1Ni1nY206ZmFCQW9ENTRrODdVSkc3QDEuMS4xLjE6NjY2#%e5%8d%a0%e4%bd%8d%e8%8a%82%e7%82%b9" + Environment.NewLine);
 				File.WriteAllText(path, Utils.Base64Encode(stringBuilder.ToString()), Encoding.UTF8);
-				HttpWebRequest obj = (HttpWebRequest)WebRequest.Create($"http://127.0.0.1:{25500}/sub?target=clash&url=temp_{text}.txt&insert=false");
+				HttpWebRequest obj = (HttpWebRequest)WebRequest.Create($"http://127.0.0.1:{Global.SubconverterPort}/sub?target=clash&url=temp_{text}.txt&insert=false");
 				obj.Method = "GET";
 				obj.Timeout = 10000;
 				obj.ReadWriteTimeout = 10000;
@@ -3879,7 +4994,7 @@ public class MainForm : Form
 			}
 			else
 			{
-				yamlContent = "mixed-port: 7890\r\nmode: Global\r\nlog-level: info\r\nexternal-controller: 127.0.0.1:" + config.externalControllerPort + "\r\nproxies:\r\nproxy-groups:\r\n  - name: PROXY\r\n    type: select\r\n    proxies:\r\nrules:\r\n  - MATCH,PROXY\r\n";
+				yamlContent = "mixed-port: " + Global.MihomoMixedPort + "\r\nipv6: false\r\nmode: Global\r\nlog-level: info\r\nexternal-controller: 127.0.0.1:" + config.externalControllerPort + "\r\nproxies:\r\nproxy-groups:\r\n  - name: PROXY\r\n    type: select\r\n    proxies:\r\nrules:\r\n  - MATCH,PROXY\r\n";
 			}
 			
 			// 插入 VLESS Reality 节点
@@ -3901,7 +5016,7 @@ public class MainForm : Form
 			{
 				path = Path.GetFullPath(path2).Replace("\\", "/")
 			}, Formatting.None);
-			string uri = "http://127.0.0.1:" + config.externalControllerPort + "/configs";
+			string uri = "http://127.0.0.1:" + config.externalControllerPort + "/configs?force=true";
 			if (ConfigHandler.sendReq(args, uri, "PUT") != "204")
 			{
 				AppendText(notify: false, "切换YAML配置文件失败，请确认Mihomo是否启动");

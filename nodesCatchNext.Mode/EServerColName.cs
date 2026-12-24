@@ -14,5 +14,9 @@ public enum EServerColName
 	httpsDelay,
 	testResult,
 	MaxSpeed,
-	lastTestTime
+	lastTestTime,
+	originalName,
+	exitCountry,
+	exitProvider,
+	kungStatus
 }

@@ -91,9 +91,16 @@ public class Config
 
 	public int subUpdateMode { get; set; }
 
+	// Kung 定制版设置
+	public int kungExitConcurrency { get; set; } = 10;
+	public int kungExitTimeoutSeconds { get; set; } = 8;
+	public int kungExitCacheDays { get; set; } = 7;
+	public Dictionary<string, string> kungProviderAliases { get; set; }
+	public List<SubItem> kungTabs { get; set; }
+
 	public int GetLocalPort(string protocol = "w")
 	{
-		return localPort + 10001;
+		return nodesCatchNext.Global.ListenerBase;
 	}
 
 	public string address()

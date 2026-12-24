@@ -395,30 +395,17 @@ internal class Utils
 
 	public static void DedupServerList(List<VmessItem> source, out List<VmessItem> result, bool keepOlder)
 	{
-		List<VmessItem> list = new List<VmessItem>();
+		// Kung 定制版：按实质参数指纹去重（协议/地址/端口/凭据/传输安全参数），名称不同也算重复，
+		// 同地址不同凭据不算重复。keepOlder=false 时保留每组最后一个。
+		List<VmessItem> input = new List<VmessItem>(source);
 		if (!keepOlder)
 		{
-			source.Reverse();
+			input.Reverse();
 		}
-		foreach (VmessItem item in source)
-		{
-			if (!list.Exists((VmessItem i) => _isAdded(i, item)))
-			{
-				list.Add(item);
-			}
-		}
+		result = KungOrganize.Dedup(input, out _);
 		if (!keepOlder)
 		{
-			list.Reverse();
-		}
-		result = list;
-		static bool _isAdded(VmessItem o, VmessItem n)
-		{
-			if (o.configVersion == n.configVersion && o.configType == n.configType && o.address == n.address && o.port == n.port && o.id == n.id && o.alterId == n.alterId && o.security == n.security && o.network == n.network && o.headerType == n.headerType && o.requestHost == n.requestHost && o.path == n.path && o.remarks == n.remarks)
-			{
-				return o.streamSecurity == n.streamSecurity;
-			}
-			return false;
+			result.Reverse();
 		}
 	}
 }

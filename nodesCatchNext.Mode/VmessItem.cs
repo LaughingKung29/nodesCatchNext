@@ -55,6 +55,23 @@ public class VmessItem
 
 	public string fingerprint { get; set; }
 
+	// Kung 定制版字段（旧配置缺失时为空，兼容读取）
+	public string originalName { get; set; }
+	public string proposedName { get; set; }
+	public bool nameLocked { get; set; }
+	public bool starred { get; set; }
+	public string exitCountry { get; set; }
+	public string exitCountryCode { get; set; }
+	public string exitProvider { get; set; }
+	public string exitAsn { get; set; }
+	public string exitIp { get; set; }
+	public string exitSource { get; set; }
+	public string exitTestTime { get; set; }
+	public string exitStatus { get; set; }
+	public string kungFingerprint { get; set; }
+	public string kungStatus { get; set; }
+	public string failReason { get; set; }
+
 	public VmessItem()
 	{
 		configVersion = 1;
@@ -81,6 +98,19 @@ public class VmessItem
 		shortId = string.Empty;
 		fingerprint = string.Empty;
 		sni = string.Empty;
+		originalName = string.Empty;
+		proposedName = string.Empty;
+		exitCountry = string.Empty;
+		exitCountryCode = string.Empty;
+		exitProvider = string.Empty;
+		exitAsn = string.Empty;
+		exitIp = string.Empty;
+		exitSource = string.Empty;
+		exitTestTime = string.Empty;
+		exitStatus = string.Empty;
+		kungFingerprint = string.Empty;
+		kungStatus = string.Empty;
+		failReason = string.Empty;
 	}
 
 	public string getSubRemarks(Config config)
@@ -89,6 +119,14 @@ public class VmessItem
 		if (Utils.IsNullOrEmpty(subid))
 		{
 			return empty;
+		}
+		if (config.kungTabs != null)
+		{
+			foreach (SubItem item in config.kungTabs)
+			{
+				if (item.id == subid)
+					return item.remarks;
+			}
 		}
 		foreach (SubItem item in config.subItem)
 		{

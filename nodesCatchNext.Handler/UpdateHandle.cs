@@ -91,12 +91,12 @@ internal class UpdateHandle
 		string path = Utils.GetPath("subconverter\\temp_" + text + ".txt");
 		try
 		{
-			if (!ConfigHandler.TcpClientCheck("127.0.0.1", 25500))
+			if (!ConfigHandler.TcpClientCheck("127.0.0.1", Global.SubconverterPort))
 			{
-				throw new Exception($"无法链接到subconverter(端口:{25500})，请确认是否启动！建议重新打开测速软件");
+				throw new Exception($"无法链接到subconverter(端口:{Global.SubconverterPort})，请确认是否启动！建议重新打开测速软件");
 			}
 			File.WriteAllText(path, base64str, Encoding.UTF8);
-			HttpWebRequest obj = (HttpWebRequest)WebRequest.Create($"http://127.0.0.1:{25500}/sub?target=mixed&url=temp_{text}.txt&insert=false");
+			HttpWebRequest obj = (HttpWebRequest)WebRequest.Create($"http://127.0.0.1:{Global.SubconverterPort}/sub?target=mixed&url=temp_{text}.txt&insert=false");
 			obj.Method = "GET";
 			obj.Timeout = 10000;
 			obj.ReadWriteTimeout = 10000;

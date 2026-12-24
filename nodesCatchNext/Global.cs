@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
 
 namespace nodesCatchNext;
 
@@ -13,6 +15,31 @@ internal class Global
 	};
 
 	public static bool reloadV2ray { get; set; }
+
+	// 定制版：动态端口，被占用时自动换空闲端口
+	public static int MihomoMixedPort = 40000;
+	public static int MihomoCtlPort = 40001;
+	public static int SubconverterPort = 25500;
+	public static int ListenerBase = 50001;
+	public static string CurrentTabId;
+
+	public static int FindFreePort(int start)
+	{
+		for (int port = start; port < start + 200; port++)
+		{
+			try
+			{
+				TcpListener listener = new TcpListener(IPAddress.Loopback, port);
+				listener.Start();
+				listener.Stop();
+				return port;
+			}
+			catch
+			{
+			}
+		}
+		return start;
+	}
 
 	public static Job processJob { get; set; }
 }

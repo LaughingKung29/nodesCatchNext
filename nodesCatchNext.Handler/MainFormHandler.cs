@@ -33,9 +33,9 @@ internal class MainFormHandler
 		// 其他需要 subconverter 转换的格式
 		if ((clipboardData.IndexOf("method") != -1 && clipboardData.IndexOf("tag") != -1 && clipboardData.IndexOf("password") != -1) || clipboardData.IndexOf("[server_local]") != -1 || clipboardData.IndexOf("[Proxy]") != -1 || clipboardData.IndexOf("[RoutingRule]") != -1 || (clipboardData.IndexOf("server_port") != -1 && clipboardData.IndexOf("server") != -1) || (clipboardData.IndexOf("[SERVER]") != -1 && clipboardData.IndexOf("[POLICY]") != -1))
 		{
-			if (!ConfigHandler.TcpClientCheck("127.0.0.1", 25500))
+			if (!ConfigHandler.TcpClientCheck("127.0.0.1", Global.SubconverterPort))
 			{
-				MessageBox.Show($"无法链接到subconverter(端口:{25500})，请确认是否启动！建议重新打开测速软件", "提示", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+				MessageBox.Show($"无法链接到subconverter(端口:{Global.SubconverterPort})，请确认是否启动！建议重新打开测速软件", "提示", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
 				return 0;
 			}
 			string text = Guid.NewGuid().ToString("N");
@@ -43,7 +43,7 @@ internal class MainFormHandler
 			try
 			{
 				File.WriteAllText(path, clipboardData, Encoding.UTF8);
-				HttpWebRequest obj = (HttpWebRequest)WebRequest.Create($"http://127.0.0.1:{25500}/sub?target=mixed&url=temp_{text}.txt&insert=false");
+				HttpWebRequest obj = (HttpWebRequest)WebRequest.Create($"http://127.0.0.1:{Global.SubconverterPort}/sub?target=mixed&url=temp_{text}.txt&insert=false");
 				obj.Method = "GET";
 				obj.Timeout = 10000;
 				obj.ReadWriteTimeout = 10000;
